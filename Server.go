@@ -6,11 +6,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
+	"time"
+
+	gormmysql "gorm.io/driver/mysql"
+
 	"github.com/gin-gonic/gin"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/redis/go-redis/v9"
-	"log"
-	"time"
+	"gorm.io/gorm"
 )
 
 // This a CBS backend service for handling from ERP system, Interface system.
@@ -18,16 +22,23 @@ import (
 
 var db *sql.DB
 var rdb *redis.Client
+var db1 *gorm.DB
+var localDb *gorm.DB
 
 func DbSetup() {
 	dsn := "phpmyadmin:Phpmyadmin@123@tcp(127.0.0.1:3306)/kadamba?parseTime=true"
 
 	var err error
+	db1, err = gorm.Open(gormmysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		log.Fatalf("GORM DB open error: %v", err)
+	}
+	localDb = db1
+
 	db, err = sql.Open("mysql", dsn)
 	if err != nil {
 		log.Fatalf("DB open error: %v", err)
 	}
-
 
 	db.SetMaxOpenConns(50)
 	db.SetMaxIdleConns(25)
@@ -52,14 +63,24 @@ func DbSetup() {
 	log.Println("Redis connected successfully")
 }
 
-func Setup(){
+func Setup() {
 
 	router := gin.New()
 
 	// Recovery middleware (prevents crash on panic)
 	router.Use(gin.Recovery())
 
-	router.Use(Middleware.HMACAuthMiddleware(db,rdb))
+	router.POST("/customer_check", func(context *gin.Context) {
+		Controller.CustomerController{}.CheckCustomer(context, db)
+	})
+	router.POST("/save-customer", func(context *gin.Context) {
+		Controller.CustomerController{}.CreateCustomer(context, db1, localDb)
+	})
+	router.POST("/pigmy/create", func(context *gin.Context) {
+		Controller.PigmyController{}.CreatePigmy(context, db1, localDb)
+	})
+
+	router.Use(Middleware.HMACAuthMiddleware(db, rdb))
 
 	customerGroup := router.Group("/customer")
 	loanGroup := router.Group("/loan")
@@ -78,16 +99,14 @@ func Setup(){
 		Controller.LoanController{}.CreateLoanAccount(ctx, db)
 	})
 
-
 	// Start server on port 8053
 	if err := router.Run(":8053"); err != nil {
 		log.Fatalf("Failed to start server: %v", err)
 	}
 }
 
-
 func main() {
-	fmt.Print(Controller.BranchController{}.CreateCbsNumber("60","5","456"))
+	fmt.Print(Controller.BranchController{}.CreateCbsNumber("60", "5", "456"))
 	DbSetup()
 	Setup()
 }
